@@ -132,7 +132,11 @@ function fixturesTable(competitionName, teamName) {
     if (f.highest_loser) result += " · highest loser, through";
     const outcome = element("td", result, scored ? (f.won ? "won" : "lost") : "muted");
     const watch = element("td");
-    if (f.video) { const a = element("a", "Questions"); a.href = "index.html?" + new URLSearchParams({ competition: competitionName, video: f.video }); watch.append(a); }
+    if (f.video) {
+      const s = element("a", "Match stats"); s.href = "match.html?" + new URLSearchParams({ video: f.video });
+      const a = element("a", "Questions"); a.href = "index.html?" + new URLSearchParams({ competition: competitionName, video: f.video });
+      watch.append(s, " · ", a);
+    }
     tr.append(round, element("td", f.date ? dateFmt.format(new Date(f.date + "T00:00:00Z")) : "–"), opponent,
       element("td", scored ? fmt(f.score) + "–" + fmt(f.opponent_score) : "–"), outcome, watch);
     body.append(tr);

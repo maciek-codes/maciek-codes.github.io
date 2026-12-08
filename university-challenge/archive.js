@@ -194,6 +194,12 @@ function renderQuestion() {
       info.append(dateLabel);
     }
   }
+  if (episode?.id) {
+    const ml = document.createElement("a");
+    ml.href = "match.html?" + new URLSearchParams({ video: episode.id });
+    ml.textContent = "Match stats";
+    info.append(" · ", ml);
+  }
   get("quality").textContent = clue.quality === "automatic" ? "Auto-extracted" :
     clue.quality === "reviewed" ? "Reviewed" : "";
   const source = get("source");
@@ -385,7 +391,10 @@ async function loadBank() {
     u.searchParams.set("video", latest.id);
     a.href = u.href;
     a.textContent = "Latest: " + [seriesEpisode(latest), episodeName(latest)].filter(Boolean).join(" — ") + " →";
-    totalEl.append(" · ", a);
+    const mLink = document.createElement("a");
+    mLink.href = "match.html?" + new URLSearchParams({ video: latest.id });
+    mLink.textContent = "Match stats";
+    totalEl.append(" · ", a, " (", mLink, ")");
   }
   const params=new URLSearchParams(location.search);
   for(const [key,param] of FILTER_PARAMS.filter(([id]) => get(id).tagName === "SELECT" && id !== "episode")) {

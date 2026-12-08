@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a1247">
+  <meta name="description" content="Match stats, minute-by-minute score progression, category breakdown and individual player box scores for a University Challenge match.">
+  <title>Match stats · University Challenge</title>
+  <link rel="stylesheet" href="styles.css?v=8b193f85">
+  <script src="bank.js?v=7a2a23e7" defer></script>
+  <script src="rosters.js?v=79eaceb5" defer></script>
+  <script src="match.js?v=2e90dcc4" defer></script>
+<script src="/assets/analytics.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to match stats</a>
+  <header class="mast"><div class="wrap mast-inner">
+    <a class="identity" href="index.html"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>University Challenge</a>
+    <nav aria-label="Main"><a href="index.html">Questions</a><a href="play.html">Play</a><a href="study.html">Study</a><a href="teams.html">Teams</a><a href="bracket.html">Brackets</a><a href="league.html">League</a><a href="stats.html">Stats</a><a href="phrases.html">Catchphrases</a><a href="about.html">About</a></nav>
+  </div></header>
+  <main id="main" class="wrap" tabindex="-1">
+    <div class="heading">
+      <h1>Match stats</h1>
+      <p id="match-scope" role="status"></p>
+    </div>
+
+    <form class="match-picker" id="match-picker" aria-label="Choose a match">
+      <label><span>Competition</span><select id="match-comp"></select></label>
+      <label><span>Match</span><select id="match-select"></select></label>
+    </form>
+
+    <div id="missing" hidden>
+      <h2>Match not found</h2>
+      <p>Choose another competition or match above, or return to the <a href="bracket.html">brackets</a>.</p>
+    </div>
+
+    <div id="match-content" hidden>
+      <section class="match-hero" aria-label="Match scoreboard">
+        <p class="match-kicker" id="match-kicker"></p>
+        <div class="match-scoreboard" id="match-scoreboard"></div>
+        <div class="match-actions" id="match-actions"></div>
+      </section>
+
+      <section class="match-panel" aria-labelledby="chart-heading">
+        <div class="match-panel-head">
+          <div>
+            <h2 id="chart-heading">Minute-by-minute score</h2>
+            <p class="match-sub" id="chart-note"></p>
+          </div>
+          <div class="match-toggle" role="group" aria-label="Chart view">
+            <button type="button" class="btn" id="mode-score" aria-pressed="true">Cumulative score</button>
+            <button type="button" class="btn" id="mode-margin" aria-pressed="false">Lead / margin</button>
+          </div>
+        </div>
+        <div class="match-legend" id="chart-legend"></div>
+        <div class="match-chart-wrap" id="chart-wrap">
+          <svg id="score-chart" class="match-chart" role="img" aria-label="Minute-by-minute score progression chart"></svg>
+          <div id="chart-tip" class="match-tip" hidden></div>
+        </div>
+      </section>
+
+      <div class="match-grid-2">
+        <section class="match-panel" aria-labelledby="h2h-heading">
+          <h2 id="h2h-heading">Head-to-head</h2>
+          <p class="match-sub">From attributed text-playable questions in the bank.</p>
+          <div id="h2h-bars" class="h2h-bars"></div>
+        </section>
+
+        <section class="match-panel" aria-labelledby="cat-heading">
+          <h2 id="cat-heading">Points by subject</h2>
+          <p class="match-sub">Starter (+10), bonus (+5) and interrupt penalty (−5) net points per subject.</p>
+          <div id="cat-bars" class="cat-bars"></div>
+        </section>
+      </div>
+
+      <section class="match-panel" aria-labelledby="players-heading">
+        <h2 id="players-heading">Player box score</h2>
+        <p class="match-sub">Individual starter buzzes attributed by spoken buzzer call; unnamed team buzzes are noted below each squad.</p>
+        <div class="match-squads" id="match-squads"></div>
+      </section>
+
+      <section class="match-panel" aria-labelledby="log-heading">
+        <div class="match-panel-head">
+          <div>
+            <h2 id="log-heading">Play-by-play timeline</h2>
+            <p class="match-sub" id="log-count"></p>
+          </div>
+          <div class="match-log-controls">
+            <select id="log-filter" aria-label="Filter timeline">
+              <option value="all">All questions</option>
+              <option value="scoring">Scoring events only</option>
+              <option value="starter">Starters only</option>
+            </select>
+            <button type="button" class="btn" id="toggle-answers" aria-pressed="false">Reveal all answers</button>
+          </div>
+        </div>
+        <div class="stats-scroll">
+          <table class="match-log-table" id="match-log">
+            <thead>
+              <tr>
+                <th scope="col">Time</th>
+                <th scope="col">Round</th>
+                <th scope="col">Subject</th>
+                <th scope="col">Attribution</th>
+                <th scope="col" class="num">Pts</th>
+                <th scope="col" class="num">Score</th>
+                <th scope="col">Question &amp; answer</th>
+              </tr>
+            </thead>
+            <tbody id="match-log-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer class="site-foot"><div class="wrap">
+    <p><strong>An unofficial fan project, made for fun.</strong> University Challenge is a BBC programme. The name, format, broadcasts and any trademarks belong to the BBC and their respective owners; this site is not affiliated with or endorsed by them.</p>
+    <p>Questions, answers, scores and player details were extracted automatically from captions and may be incomplete or wrong. <a href="about.html">How this was made</a>. <a href="#" data-analytics-settings>Cookie settings</a></p>
+  </div></footer>
+</body>
+</html>

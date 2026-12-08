@@ -80,7 +80,11 @@ function card(m, competition) {
   const bits = [m.episode != null ? "E" + m.episode : "", m.date ? day.format(new Date(m.date + "T12:00:00Z")) : ""].filter(Boolean).join(" · ");
   foot.append(el("span", bits));
   if (m.tie_break) foot.append(el("span", "TB", "tag tb"));
-  if (m.video) { const a = el("a", "Questions"); a.href = href("index.html", { competition, video: m.video }); foot.append(a); }
+  if (m.video) {
+    const s = el("a", "Stats"); s.href = href("match.html", { video: m.video });
+    const a = el("a", "Questions"); a.href = href("index.html", { competition, video: m.video });
+    foot.append(s, " · ", a);
+  }
   box.append(foot);
   return box;
 }

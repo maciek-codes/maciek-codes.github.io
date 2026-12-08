@@ -128,8 +128,11 @@ function render() {
       const li = el("li", "", "match-row" + (m.scored ? (m.won ? " won" : " lost") : ""));
       const what = el("div"), opp = el("strong"); opp.append("v ", link(m.opponent, "university.html", { team: m.opponent }));
       what.append(opp, el("small", [m.scored ? m.stage : "", m.episode ? "Episode " + m.episode : "", m.date ? day.format(new Date(m.date + "T12:00:00Z")) : ""].filter(Boolean).join(" · ")));
-      li.append(what, el("span", m.scored ? (m.won ? "Won " : "Lost ") + m.score + "–" + m.against + (m.tieBreak ? " (tie-break)" : "") : "Awaiting result", "result"),
-        m.video ? link("Questions", "index.html", { competition: m.competition, video: m.video }) : el("span", ""));
+      const links = el("span");
+      if (m.video) {
+        links.append(link("Match stats", "match.html", { video: m.video }), " · ", link("Questions", "index.html", { competition: m.competition, video: m.video }));
+      }
+      li.append(what, el("span", m.scored ? (m.won ? "Won " : "Lost ") + m.score + "–" + m.against + (m.tieBreak ? " (tie-break)" : "") : "Awaiting result", "result"), links);
       list.append(li);
     }
     if (!s.matches.length) list.append(el("li", "No results recorded."));
