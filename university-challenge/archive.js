@@ -67,7 +67,7 @@ function fillEpisodes() {
   const season = get("series").value;
   const episodes = episodesInBank()
     .filter(e => !season || competition(e) === season)
-    .sort((a, b) => competition(b).localeCompare(competition(a), "en", { numeric: true }) || (a.episode || 0) - (b.episode || 0)
+    .sort((a, b) => competition(b).localeCompare(competition(a), "en", { numeric: true }) || (b.episode || 0) - (a.episode || 0)
       || episodeName(a).localeCompare(episodeName(b)));
   const items = episodes.map(e => [e.id, [seriesEpisode(e), episodeName(e)].filter(Boolean).join(" — ")]);
   fillSelect("episode", "All", items, get("episode").value);
@@ -367,8 +367,26 @@ async function loadBank() {
   const categories = [...new Set(state.questions.map(q => text(q.category)).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
   fillSelect("category", "All", categories.map(c => [c, c]));
-  get("total").textContent = number.format(state.questions.length) + (state.questions.length === 1 ? " question from " : " questions from ")
-    + number.format(episodes.length) + (episodes.length === 1 ? " episode" : " episodes");
+  const totalEl = get("total");
+  totalEl.replaceChildren(
+    number.format(state.questions.length) + (state.questions.length === 1 ? " question from " : " questions from ")
+    + number.format(episodes.length) + (episodes.length === 1 ? " episode" : " episodes")
+  );
+  const latest = [...episodes].sort((a, b) =>
+    (b.air_date || "").localeCompare(a.air_date || "")
+    || competition(b).localeCompare(competition(a), "en", { numeric: true })
+    || (b.episode || 0) - (a.episode || 0)
+  )[0];
+  if (latest) {
+    const a = document.createElement("a");
+    const u = new URL("index.html", location.href);
+    u.search = "";
+    if (competition(latest)) u.searchParams.set("competition", competition(latest));
+    u.searchParams.set("video", latest.id);
+    a.href = u.href;
+    a.textContent = "Latest: " + [seriesEpisode(latest), episodeName(latest)].filter(Boolean).join(" — ") + " →";
+    totalEl.append(" · ", a);
+  }
   const params=new URLSearchParams(location.search);
   for(const [key,param] of FILTER_PARAMS.filter(([id]) => get(id).tagName === "SELECT" && id !== "episode")) {
     const v=params.get(param);
