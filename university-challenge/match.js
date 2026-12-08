@@ -279,13 +279,15 @@ function renderHero(m) {
 
   const actions = get("match-actions");
   actions.replaceChildren();
-  const qLink = link(`Browse all ${m.qs.length} questions →`, "index.html", { competition: ep.competition, video: ep.id });
-  qLink.className = "btn primary";
-  const yt = el("a", "Watch full match on YouTube ↗", "btn");
+  const playLink = link("Play this match →", "play.html", { video: ep.id });
+  playLink.className = "btn primary";
+  const qLink = link(`Browse ${m.qs.length} questions`, "index.html", { competition: ep.competition, video: ep.id });
+  qLink.className = "btn";
+  const yt = el("a", "Watch on YouTube ↗", "btn");
   yt.href = ytUrl(ep, 0); yt.target = "_blank"; yt.rel = "noopener noreferrer";
   const br = link("Competition bracket", "bracket.html", { competition: ep.competition });
   br.className = "btn";
-  actions.append(qLink, yt, br);
+  actions.append(playLink, qLink, yt, br);
   if (bracket?.score_source === "transcript") {
     actions.append(el("span", "Final score from host's closing gong announcement", "sb-note"));
   }

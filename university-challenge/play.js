@@ -1,5 +1,7 @@
 "use strict";
-// A round of real starters, read out a word at a time, each followed by the bonuses it earned on air.
+// A round of real starters, read out a word at a time (optionally aloud via Web Speech API),
+// with fuzzy typed-answer checking, live Ghost Opponent broadcast comparison, episode play,
+// and persistent per-subject accuracy tracking.
 const bank = globalThis.questionBank;
 const get = id => document.getElementById(id);
 const fmt = n => new Intl.NumberFormat("en-GB").format(n);
@@ -7,10 +9,124 @@ const el = (tag, text, cls) => { const n = document.createElement(tag); if (text
 const episodes = new Map(bank.episodes.map(e => [e.id, e]));
 const memory = {
   read(key) { try { return localStorage.getItem("uc-play-" + key); } catch { return null; } },
-  write(key, value) { try { localStorage.setItem("uc-play-" + key, value); } catch { /* private window: scores just aren't kept */ } },
+  write(key, value) { try { localStorage.setItem("uc-play-" + key, value); } catch { /* private window */ } },
+  readJson(key, fallback) { try { return JSON.parse(localStorage.getItem("uc-play-" + key)) || fallback; } catch { return fallback; } },
+  writeJson(key, value) { try { localStorage.setItem("uc-play-" + key, JSON.stringify(value)); } catch {} },
 };
 
-// Starters that led to bonuses in the same broadcast, with what the teams did on the night.
+// --- Fuzzy quizbowl / University Challenge answer grader ---
+function normAns(s) {
+  return String(s || "")
+    .normalize("NFKD").replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/['’`]/g, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/^(?:the|a|an|sir|saint|st|dr|lord|lady|king|queen)\s+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+function editDist(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    for (let j = 1; j <= b.length; j++) {
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = curr;
+  }
+  return prev[b.length];
+}
+function canonicalVariants(canonical) {
+  const raw = String(canonical || "");
+  const out = new Set();
+  const add = v => { const n = normAns(v); if (n) out.add(n); };
+  add(raw);
+  // Strip parentheticals like "(accept ...)" and also extract accepted alternatives inside them.
+  const noParen = raw.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+  add(noParen);
+  for (const m of raw.matchAll(/\((?:accept|or|also)?\s*([^)]+)\)/gi)) add(m[1]);
+  for (const part of noParen.split(/\s+(?:or|accept)\s+|\/|;/i)) {
+    add(part);
+    // Surname-only acceptance for "First Last" answers (e.g. "Ramanujan" for "Srinivasa Ramanujan").
+    const words = normAns(part).split(" ").filter(Boolean);
+    if (words.length >= 2 && words[words.length - 1].length >= 4 && !/^\d+$/.test(words[words.length - 1])) {
+      out.add(words[words.length - 1]);
+    }
+  }
+  return [...out];
+}
+function gradeAnswer(guess, canonical) {
+  const g = normAns(guess);
+  if (!g) return { matched: false, empty: true, score: 0 };
+  const variants = canonicalVariants(canonical);
+  for (const v of variants) {
+    if (g === v) return { matched: true, exact: true, matchedVariant: v };
+    // Allow containment when guess is substantial (>=5 chars) and covers a full token.
+    if (g.length >= 5 && (v.split(" ").includes(g) || g.split(" ").includes(v))) {
+      if (v.length >= 4) return { matched: true, exact: false, matchedVariant: v };
+    }
+    const maxDist = v.length >= 8 ? 2 : v.length >= 5 ? 1 : 0;
+    if (maxDist > 0 && Math.abs(g.length - v.length) <= maxDist && editDist(g, v) <= maxDist) {
+      return { matched: true, exact: false, matchedVariant: v };
+    }
+  }
+  return { matched: false, empty: false };
+}
+
+// --- Studio buzzer chime (Web Audio) & UK host voice (Web Speech API) ---
+let audioCtx = null;
+function playBuzzerChime() {
+  const mode = get("play-voice")?.value || "off";
+  if (mode === "off") return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const now = audioCtx.currentTime;
+    for (const [freq, dur, gain] of [[880, 0.14, 0.12], [1108.73, 0.22, 0.09]]) {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = "triangle"; osc.frequency.setValueAtTime(freq, now);
+      g.gain.setValueAtTime(gain, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(g); g.connect(audioCtx.destination);
+      osc.start(now); osc.stop(now + dur);
+    }
+  } catch {}
+}
+let ukVoice = null;
+function pickVoice() {
+  if (!("speechSynthesis" in window)) return null;
+  const voices = speechSynthesis.getVoices();
+  return voices.find(v => /en[-_]GB/i.test(v.lang) && /daniel|oliver|arthur|serena|kate|google uk/i.test(v.name))
+    || voices.find(v => /en[-_]GB/i.test(v.lang))
+    || voices.find(v => /^en/i.test(v.lang))
+    || null;
+}
+if ("speechSynthesis" in window) {
+  ukVoice = pickVoice();
+  speechSynthesis.onvoiceschanged = () => { ukVoice = pickVoice(); };
+}
+function stopSpeech() { try { if ("speechSynthesis" in window) speechSynthesis.cancel(); } catch {} }
+function speak(text) {
+  if ((get("play-voice")?.value || "off") !== "voice" || !("speechSynthesis" in window)) return;
+  try {
+    stopSpeech();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "en-GB";
+    if (!ukVoice) ukVoice = pickVoice();
+    if (ukVoice) u.voice = ukVoice;
+    const ms = Number(get("play-speed")?.value || 240);
+    u.rate = ms <= 160 ? 1.28 : ms >= 300 ? 0.92 : 1.08;
+    speechSynthesis.speak(u);
+  } catch {}
+}
+
+// --- Build starter+bonus pool ---
 const pool = [];
 {
   let current = null;
@@ -23,19 +139,86 @@ const pool = [];
 }
 const playable = pool.filter(s => s.bonuses.length);
 
-const category = get("play-category");
-for (const c of [...new Set(playable.map(s => s.q.category))].sort()) {
-  const n = playable.filter(s => s.q.category === c).length;
-  if (n >= 40) category.add(new Option(c, c));
+// Compute broadcast ("On air") points for a starter + its bonuses.
+function broadcastStarterPoints(q) {
+  let pts = 0;
+  for (const a of q.attempts || []) {
+    if (a.outcome === "correct") pts += 10;
+    else if (a.outcome === "incorrect" && a.penalty) pts -= 5;
+  }
+  return pts;
 }
+function broadcastBonusPoints(bonuses) {
+  let pts = 0;
+  for (const b of bonuses) {
+    if ((b.attempts || []).some(a => a.outcome === "correct")) pts += 5;
+  }
+  return pts;
+}
+
+// Subject stats in localStorage for Weakness Radar & Weak-Subject Drill.
+function recordSubjectStat(cat, right) {
+  if (!cat) return;
+  const stats = memory.readJson("cat-stats", {});
+  const row = stats[cat] || { ok: 0, n: 0 };
+  row.n++; if (right) row.ok++;
+  stats[cat] = row;
+  memory.writeJson("cat-stats", stats);
+}
+function weakCategories() {
+  const stats = memory.readJson("cat-stats", {});
+  return Object.entries(stats)
+    .filter(([, r]) => r.n >= 2)
+    .map(([c, r]) => ({ c, acc: r.ok / r.n, n: r.n }))
+    .sort((a, b) => a.acc - b.acc || b.n - a.n);
+}
+
+// Populate setup controls.
+const category = get("play-category");
+const epSelect = get("play-episode");
+const voiceSelect = get("play-voice");
+function fillCategories() {
+  const prev = category.value;
+  category.replaceChildren(new Option("All subjects", ""));
+  const weak = weakCategories();
+  if (weak.length >= 2) category.add(new Option("My weakest subjects (" + weak.slice(0, 3).map(w => w.c).join(", ") + ")", "__weak__"));
+  for (const c of [...new Set(playable.map(s => s.q.category))].sort()) {
+    const n = playable.filter(s => s.q.category === c).length;
+    if (n >= 40) category.add(new Option(c, c));
+  }
+  if ([...category.options].some(o => o.value === prev)) category.value = prev;
+}
+fillCategories();
+
+// Populate Episode selector (newest-first) for full-match play!
+const playableByVideo = new Map();
+for (const s of playable) {
+  if (!playableByVideo.has(s.q.video_id)) playableByVideo.set(s.q.video_id, []);
+  playableByVideo.get(s.q.video_id).push(s);
+}
+const playableEpisodes = [...playableByVideo.keys()]
+  .map(id => episodes.get(id)).filter(Boolean)
+  .sort((a, b) => (b.air_date || "").localeCompare(a.air_date || "")
+    || (b.competition || "").localeCompare(a.competition || "", "en", { numeric: true })
+    || (b.episode || 0) - (a.episode || 0));
+for (const e of playableEpisodes) {
+  const label = [e.competition, e.episode != null ? "E" + e.episode : "", (e.teams || []).join(" v ") || e.title].filter(Boolean).join(" · ")
+    + " (" + playableByVideo.get(e.id).length + " starters)";
+  epSelect.add(new Option(label, e.id));
+}
+
 const nameInput = get("play-name");
 nameInput.value = memory.read("name") || "";
+voiceSelect.value = memory.read("voice") || "sfx";
 function showName() { get("nameplate").textContent = nameInput.value.trim() || "You"; }
 nameInput.addEventListener("input", () => { memory.write("name", nameInput.value.trim()); showName(); });
+voiceSelect.addEventListener("change", () => memory.write("voice", voiceSelect.value));
 showName();
 
-const game = { phase: "idle", list: [], at: 0, score: 0, log: [], timer: 0, words: [], shown: 0, bonusAt: 0, entry: null };
+const game = { phase: "idle", list: [], at: 0, score: 0, ghost: 0, log: [], timer: 0, words: [], shown: 0, bonusAt: 0, entry: null, lastGuess: null };
 const actions = get("stage-actions");
+const guessForm = get("guess-form");
+const guessInput = get("guess-input");
 
 function button(label, cls, key, run) {
   const b = el("button", label, cls); b.type = "button"; b.dataset.key = key;
@@ -50,11 +233,21 @@ function setScore(delta) {
   const box = get("score"); box.textContent = String(game.score);
   if (delta) { box.classList.remove("bump"); void box.offsetWidth; box.classList.add("bump"); }
 }
+function addGhost(delta) {
+  game.ghost += delta;
+  get("ghost-score").textContent = String(game.ghost);
+}
 function light(on) { get("nameplate").classList.toggle("lit", on); }
-function bestKey() { return "best-" + get("play-length").value + "-" + (category.value || "all"); }
+function bestKey() {
+  if (epSelect.value) return "best-ep-" + epSelect.value;
+  return "best-" + get("play-length").value + "-" + (category.value || "all");
+}
 function showBest() {
   const best = memory.read(bestKey());
-  get("play-best").textContent = best == null ? "" : "Your best over " + get("play-length").value + " starters" + (category.value ? " of " + category.value : "") + ": " + best;
+  const ep = epSelect.value ? episodes.get(epSelect.value) : null;
+  get("play-best").textContent = best == null ? ""
+    : ep ? "Your best on " + (ep.teams || []).join(" v ") + ": " + best
+    : "Your best over " + get("play-length").value + " starters" + (category.value && category.value !== "__weak__" ? " of " + category.value : "") + ": " + best;
 }
 function onTheNight(q) {
   const right = q.attempts.find(a => a.outcome === "correct");
@@ -71,17 +264,43 @@ function paint() {
   if (game.phase !== "reading" && game.phase !== "buzzed" && game.shown < game.words.length) h.append(" ", el("span", game.words.slice(game.shown).join(" "), "unread"));
 }
 
+function showGrade(guess, canonical) {
+  const badge = get("stage-grade");
+  if (!guess || !guess.trim()) { badge.hidden = true; return null; }
+  const res = gradeAnswer(guess, canonical);
+  badge.hidden = false;
+  badge.className = "grade-badge " + (res.matched ? "match" : "miss");
+  badge.textContent = res.matched
+    ? `✓ Auto-check: “${guess.trim()}” matches accepted answer`
+    : `✗ Auto-check: “${guess.trim()}” did not closely match — confirm below`;
+  return res;
+}
+
 function start() {
-  const wanted = Number(get("play-length").value);
-  const source = playable.filter(s => !category.value || s.q.category === category.value);
-  const list = [];
-  const seen = new Set();
-  while (list.length < Math.min(wanted, source.length)) {
-    const s = source[Math.floor(Math.random() * source.length)];
-    if (!seen.has(s)) { seen.add(s); list.push(s); }
+  stopSpeech();
+  const chosenEp = epSelect.value;
+  let list = [];
+  if (chosenEp && playableByVideo.has(chosenEp)) {
+    list = [...playableByVideo.get(chosenEp)];
+  } else {
+    const wanted = Number(get("play-length").value);
+    let source = playable;
+    if (category.value === "__weak__") {
+      const weakSet = new Set(weakCategories().slice(0, 3).map(w => w.c));
+      const filtered = playable.filter(s => weakSet.has(s.q.category));
+      if (filtered.length >= 5) source = filtered;
+    } else if (category.value) {
+      source = playable.filter(s => s.q.category === category.value);
+    }
+    const seen = new Set();
+    while (list.length < Math.min(wanted, source.length)) {
+      const s = source[Math.floor(Math.random() * source.length)];
+      if (!seen.has(s)) { seen.add(s); list.push(s); }
+    }
   }
-  Object.assign(game, { list, at: 0, score: 0, log: [] });
+  Object.assign(game, { list, at: 0, score: 0, ghost: 0, log: [], lastGuess: null });
   get("score").textContent = "0";
+  get("ghost-score").textContent = "0";
   get("stage-results").hidden = true;
   get("setup").hidden = true;
   nextStarter();
@@ -89,14 +308,16 @@ function start() {
 function nextStarter() {
   if (game.at >= game.list.length) return finish();
   const s = game.list[game.at];
-  game.entry = { s, starter: 0, bonus: 0, bonusRight: 0, bonusAsked: 0, early: false, result: "" };
+  game.entry = { s, starter: 0, bonus: 0, bonusRight: 0, bonusAsked: 0, early: false, result: "", ghostPts: 0 };
   game.words = s.q.question.split(/\s+/); game.shown = 0; game.phase = "reading";
   get("stage-question").parentElement.classList.remove("settled");
   light(false);
+  guessForm.hidden = true; guessInput.value = "";
   get("progress").textContent = "Starter " + (game.at + 1) + " of " + game.list.length;
   get("stage-kicker").textContent = "Starter for ten / " + s.q.category;
   get("stage-intro").hidden = true; get("stage-reveal").hidden = true;
   paint();
+  speak(s.q.question);
   setActions(button("Buzz", "buzz-big", " ", buzz));
   clearInterval(game.timer);
   game.timer = setInterval(() => {
@@ -110,26 +331,50 @@ function nextStarter() {
 function buzz() {
   if (game.phase !== "reading") return;
   clearInterval(game.timer);
+  stopSpeech();
+  playBuzzerChime();
   game.entry.early = game.shown < game.words.length;
   game.phase = "buzzed"; light(true);
-  get("stage-kicker").textContent = (nameInput.value.trim() || "You") + (game.entry.early ? ", interrupting" : "") + " / say your answer";
-  setActions(button("Show answer", "btn primary", " ", () => reveal(false)));
+  get("stage-kicker").textContent = (nameInput.value.trim() || "You") + (game.entry.early ? ", interrupting" : "") + " / give your answer";
+  guessForm.hidden = false; guessInput.value = "";
+  setActions(button("Reveal without typing", "btn", " ", () => reveal(false, "")));
+  guessInput.focus();
 }
-function pass() { if (game.phase === "reading") { clearInterval(game.timer); reveal(true); } }
-function reveal(passed) {
+function pass() { if (game.phase === "reading") { clearInterval(game.timer); stopSpeech(); reveal(true, ""); } }
+function reveal(passed, guess) {
   const { s } = game.entry;
+  guessForm.hidden = true;
   game.phase = "marking"; paint();
   get("stage-answer").textContent = s.q.answer;
   get("stage-night").textContent = onTheNight(s.q);
+  const grade = passed ? (get("stage-grade").hidden = true, null) : showGrade(guess, s.q.answer);
   get("stage-reveal").hidden = false;
-  if (passed) { game.entry.result = "passed"; return afterStarter(false); }
-  setActions(button("I had it", "btn yes", "y", () => markStarter(true)), button("Not quite", "btn no", "n", () => markStarter(false)));
+  // Credit ghost opponent with what the broadcast teams scored on this starter (+ bonuses if you don't take them).
+  const gStarter = broadcastStarterPoints(s.q);
+  game.entry.ghostPts += gStarter;
+  addGhost(gStarter);
+  if (passed) {
+    game.entry.result = "passed";
+    recordSubjectStat(s.q.category, false);
+    const gBonus = broadcastBonusPoints(s.bonuses);
+    game.entry.ghostPts += gBonus; addGhost(gBonus);
+    return afterStarter(false);
+  }
+  const yesBtn = button("I had it", "btn yes", "y", () => markStarter(true));
+  const noBtn = button("Not quite", "btn no", "n", () => markStarter(false));
+  if (grade && !grade.matched) setActions(noBtn, yesBtn);
+  else setActions(yesBtn, noBtn);
 }
 function markStarter(right) {
   const e = game.entry;
   e.starter = right ? 10 : e.early ? -5 : 0;
   e.result = right ? "correct" : e.early ? "wrong, interrupted" : "wrong";
+  recordSubjectStat(e.s.q.category, right);
   setScore(e.starter);
+  if (!right) {
+    const gBonus = broadcastBonusPoints(e.s.bonuses);
+    e.ghostPts += gBonus; addGhost(gBonus);
+  }
   afterStarter(right);
 }
 function afterStarter(right) {
@@ -138,6 +383,25 @@ function afterStarter(right) {
   const more = game.at + 1 < game.list.length;
   setActions(right ? button("Take the bonuses", "btn primary", " ", nextBonus)
     : button(more ? "Next starter" : "See your score", "btn primary", " ", endStarter));
+}
+function revealBonus(guess) {
+  const { s } = game.entry;
+  const b = s.bonuses[game.bonusAt];
+  guessForm.hidden = true;
+  stopSpeech();
+  game.phase = "bonus-marking";
+  get("stage-answer").textContent = b.answer;
+  const tried = b.attempts.find(a => ["correct", "incorrect", "pass"].includes(a.outcome));
+  get("stage-night").textContent = tried ? "On the night: " + (tried.team || "the team") + (tried.outcome === "correct" ? " got it." : tried.outcome === "pass" ? " passed." : " got it wrong.") : "";
+  const grade = showGrade(guess, b.answer);
+  get("stage-reveal").hidden = false;
+  if ((b.attempts || []).some(a => a.outcome === "correct")) {
+    game.entry.ghostPts += 5; addGhost(5);
+  }
+  const yesBtn = button("Got it", "btn yes", "y", () => markBonus(true));
+  const noBtn = button("Missed", "btn no", "n", () => markBonus(false));
+  if (grade && !grade.matched) setActions(noBtn, yesBtn);
+  else setActions(yesBtn, noBtn);
 }
 function nextBonus() {
   const { s } = game.entry;
@@ -148,77 +412,109 @@ function nextBonus() {
   get("stage-kicker").textContent = "Bonus " + (game.bonusAt + 1) + " of " + s.bonuses.length + " for five / " + b.category;
   get("stage-intro").hidden = !b.set_intro; get("stage-intro").textContent = b.set_intro || "";
   get("stage-reveal").hidden = true;
-  setActions(button("Show answer", "btn primary", " ", () => {
-    game.phase = "bonus-marking";
-    get("stage-answer").textContent = b.answer;
-    const tried = b.attempts.find(a => ["correct", "incorrect", "pass"].includes(a.outcome));
-    get("stage-night").textContent = tried ? "On the night: " + (tried.team || "the team") + (tried.outcome === "correct" ? " got it." : tried.outcome === "pass" ? " passed." : " got it wrong.") : "";
-    get("stage-reveal").hidden = false;
-    setActions(button("Got it", "btn yes", "y", () => markBonus(true)), button("Missed", "btn no", "n", () => markBonus(false)));
-  }));
+  guessForm.hidden = false; guessInput.value = "";
+  speak((b.set_intro ? b.set_intro + " " : "") + b.question);
+  setActions(button("Show answer", "btn", " ", () => revealBonus("")));
+  guessInput.focus();
 }
 function markBonus(right) {
   const e = game.entry;
+  const b = e.s.bonuses[game.bonusAt];
+  recordSubjectStat(b.category, right);
   e.bonusAsked++; if (right) { e.bonusRight++; e.bonus += 5; setScore(5); }
   game.bonusAt++; nextBonus();
 }
 function endStarter() { game.log.push(game.entry); game.at++; nextStarter(); }
 
 function finish() {
+  stopSpeech();
+  guessForm.hidden = true;
   game.phase = "done"; get("stage-question").parentElement.classList.add("settled");
   const log = game.log;
   const right = log.filter(e => e.starter === 10).length;
   const lost = log.filter(e => e.starter < 0).length;
   const asked = log.reduce((n, e) => n + e.bonusAsked, 0), got = log.reduce((n, e) => n + e.bonusRight, 0);
-  const night = log.filter(e => e.s.q.attempts.some(a => a.outcome === "correct")).length;
   const previous = memory.read(bestKey());
   const record = previous == null || game.score > Number(previous);
   if (record) memory.write(bestKey(), String(game.score));
+  fillCategories();
   showBest();
   get("progress").textContent = "Full time";
+  const beatGhost = game.score > game.ghost;
   get("stage-kicker").textContent = record && previous != null ? "Full time / a new best" : "Full time";
   get("stage-intro").hidden = true; get("stage-reveal").hidden = true;
-  get("stage-question").textContent = (nameInput.value.trim() || "You") + " finished on " + fmt(game.score) + " points.";
+  get("stage-question").textContent = (nameInput.value.trim() || "You") + " finished on " + fmt(game.score) + " points"
+    + " (teams on air: " + fmt(game.ghost) + (beatGhost ? " — you beat the broadcast!" : "") + ").";
   const box = get("stage-results"); box.replaceChildren(); box.hidden = false;
   const tally = el("div", "", "tally");
   for (const [value, label] of [
     [right + " of " + log.length, "starters answered"],
     [asked ? Math.round(100 * got / asked) + "%" : "–", asked ? "of bonuses converted (" + got + " of " + asked + ")" : "no bonuses earned"],
     [String(lost), lost === 1 ? "five-point penalty" : "five-point penalties"],
-    [night + " of " + log.length, "of these starters were answered on the night"],
+    [fmt(game.ghost) + " pts", "scored by the televised teams on these questions"],
   ]) { const f = el("div", "", "figure"); f.append(el("strong", value), el("span", label)); tally.append(f); }
+
+  const weak = weakCategories();
+  if (weak.length >= 2) {
+    const radar = el("p", "Your browser subject accuracy (weakest first): " +
+      weak.slice(0, 6).map(w => `${w.c} ${Math.round(w.acc * 100)}% (${w.n})`).join(" · "), "play-radar");
+    box.append(tally, radar);
+  } else {
+    box.append(tally);
+  }
+
   const list = el("ol", "", "card-list");
   for (const e of log) {
     const li = el("li"), points = e.starter + e.bonus, body = el("div"), a = el("a", e.s.q.question);
     a.href = "index.html?" + new URLSearchParams({ video: e.s.q.video_id, at: String(e.s.q.start) });
-    body.append(a, el("small", e.s.q.answer + " · " + e.result + (e.bonusAsked ? ", " + e.bonusRight + " of " + e.bonusAsked + " bonuses" : "")));
+    body.append(a, el("small", e.s.q.answer + " · " + e.result + (e.bonusAsked ? ", " + e.bonusRight + " of " + e.bonusAsked + " bonuses" : "") + " · on air: " + e.ghostPts + " pts"));
     li.append(el("b", (points > 0 ? "+" : points < 0 ? "−" : "") + Math.abs(points), points < 0 ? "neg" : ""), body);
     list.append(li);
   }
-  box.append(tally, list);
-  setActions(button("Play again", "btn primary", " ", start), button("Change the settings", "btn", "", idle));
+  box.append(list);
+  const endButtons = [button("Play again", "btn primary", " ", start), button("Change the settings", "btn", "", idle)];
+  if (epSelect.value) {
+    const ml = el("a", "View match stats", "btn"); ml.href = "match.html?" + new URLSearchParams({ video: epSelect.value });
+    endButtons.push(ml);
+  }
+  setActions(...endButtons);
 }
 function idle() {
   clearInterval(game.timer);
+  stopSpeech();
+  guessForm.hidden = true;
   game.phase = "idle"; light(false);
   get("setup").hidden = false;
   get("score").textContent = "0";
-  get("progress").textContent = fmt(playable.length) + " starters to draw from";
+  get("ghost-score").textContent = "0";
+  const ep = epSelect.value ? episodes.get(epSelect.value) : null;
+  get("progress").textContent = ep ? (ep.teams || []).join(" v ") + " · " + playableByVideo.get(ep.id).length + " starters" : fmt(playable.length) + " starters to draw from";
   get("stage-kicker").textContent = "Fingers on buzzers";
   get("stage-intro").hidden = true; get("stage-reveal").hidden = true; get("stage-results").hidden = true;
   get("stage-question").textContent = "Ten points for a starter, five for each bonus, and five off for a wrong interruption.";
+  category.disabled = Boolean(epSelect.value);
+  get("play-length").disabled = Boolean(epSelect.value);
   showBest();
   setActions(button("Start the round", "btn primary", " ", start));
 }
+guessForm.addEventListener("submit", ev => {
+  ev.preventDefault();
+  if (game.phase === "buzzed") reveal(false, guessInput.value);
+  else if (game.phase === "bonus") revealBonus(guessInput.value);
+});
 document.addEventListener("keydown", event => {
   if (event.metaKey || event.ctrlKey || event.altKey || event.target.closest("input, select, a")) return;
   const key = event.key.toLowerCase();
-  // A focused button already answers to space and enter by itself.
   if (event.target.closest("button") && (key === " " || key === "enter")) return;
   const target = [...actions.querySelectorAll("button")].find(b => b.dataset.key === key);
   if (target) { event.preventDefault(); target.click(); }
 });
 get("setup").addEventListener("submit", event => event.preventDefault());
 category.addEventListener("change", showBest);
+epSelect.addEventListener("change", () => { idle(); });
 get("play-length").addEventListener("change", showBest);
+
+// Support ?video=<id> deep links (e.g. "Play this match" from match.html).
+const startVideo = new URLSearchParams(location.search).get("video");
+if (startVideo && playableByVideo.has(startVideo)) epSelect.value = startVideo;
 idle();

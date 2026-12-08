@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0a1247"><title>Play a round · University Challenge</title>
   <meta name="description" content="Buzz in on real University Challenge starters as they are read out, take the bonuses, and compare your score with the teams on the night.">
-  <link rel="stylesheet" href="styles.css?v=8b193f85"><script src="bank.js?v=7a2a23e7" defer></script><script src="play.js?v=22bfe82f" defer></script>
+  <link rel="stylesheet" href="styles.css?v=44bdc535"><script src="bank.js?v=7a2a23e7" defer></script><script src="play.js?v=d8032abf" defer></script>
 <script src="/assets/analytics.js" defer></script>
 </head>
 <body>
@@ -19,19 +19,33 @@
     <form class="setup" id="setup">
       <label><span>Name on your nameplate</span><input id="play-name" maxlength="14" autocomplete="off" placeholder="Surname"></label>
       <label><span>Subject</span><select id="play-category"><option value="">All subjects</option></select></label>
+      <label><span>Episode (optional)</span><select id="play-episode"><option value="">Random mix</option></select></label>
       <label><span>Starters</span><select id="play-length"><option value="5">5 starters</option><option value="10" selected>10 starters</option><option value="20">20 starters</option></select></label>
       <label><span>Reading speed</span><select id="play-speed"><option value="330">Unhurried</option><option value="240" selected>As broadcast</option><option value="150">Brisk</option></select></label>
+      <label><span>Audio &amp; voice</span><select id="play-voice"><option value="off">Off (silent)</option><option value="sfx">Buzzer chime only</option><option value="voice">Read aloud (UK voice) + buzzer</option></select></label>
     </form>
     <section class="stage" aria-labelledby="stage-kicker">
       <div class="stage-top">
-        <div class="scoreboard"><span class="plate" id="nameplate">You</span><span class="score-box" id="score" aria-label="Score">0</span></div>
+        <div class="scoreboard">
+          <span class="plate" id="nameplate">You</span><span class="score-box" id="score" aria-label="Your score">0</span>
+          <span class="ghost-score" id="ghost-box" title="Combined points scored by the televised teams on these exact questions">
+            <small>On air</small><strong id="ghost-score">0</strong>
+          </span>
+        </div>
         <span id="progress" role="status"></span>
       </div>
       <div class="stage-body">
         <p class="stage-kicker" id="stage-kicker"></p>
         <p class="set-intro" id="stage-intro" hidden></p>
         <h2 id="stage-question" aria-live="off"></h2>
-        <div class="reveal" id="stage-reveal" hidden><h3>Answer</h3><p class="answer" id="stage-answer"></p><p class="night" id="stage-night"></p></div>
+        <form class="guess-form" id="guess-form" hidden>
+          <input id="guess-input" type="text" autocomplete="off" placeholder="Type your answer (or press Enter to reveal)">
+          <button type="submit" class="btn primary">Check answer</button>
+        </form>
+        <div class="reveal" id="stage-reveal" hidden>
+          <p class="grade-badge" id="stage-grade" hidden></p>
+          <h3>Answer</h3><p class="answer" id="stage-answer"></p><p class="night" id="stage-night"></p>
+        </div>
         <div id="stage-results" hidden></div>
         <div class="stage-actions" id="stage-actions"></div>
       </div>

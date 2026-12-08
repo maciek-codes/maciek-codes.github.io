@@ -631,3 +631,15 @@ tr.flash { animation: matchFlash 1.4s ease; }
   .match-scoreboard { grid-template-columns: 1fr; }
   .sb-vs { text-align: center; }
 }
+
+/* Enhanced Play mode (voice, typed guess, ghost scoreboard, subject radar) */
+.ghost-score { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 6px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); color: #d5dcff; font-size: 13px; margin-left: 8px; }
+.ghost-score strong { color: #fff; font: 800 17px/1 var(--display); }
+.guess-form { display: flex; gap: 10px; margin-top: 18px; max-width: 560px; }
+.guess-form input { flex: 1; background: #fff; color: var(--ink); border: 2px solid var(--amber); }
+.guess-form .btn { flex: none; }
+.grade-badge { display: inline-block; padding: 5px 10px; border-radius: 6px; font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+.grade-badge.match { background: rgba(28,116,70,.25); color: #9cf0c1; border: 1px solid rgba(156,240,193,.4); }
+.grade-badge.miss { background: rgba(255,184,28,.18); color: #ffe08a; border: 1px solid rgba(255,184,28,.4); }
+.play-radar { margin: 14px 0 4px; font-size: 13px; color: #c9d2ff; }
+@media (max-width: 600px) { .guess-form { flex-direction: column; } }
