@@ -340,7 +340,8 @@ async function loadBank() {
   state.questions = bank.questions.filter(q => q && text(q.question) && text(q.answer)).map(q => {
     const e = state.episodes.get(q.video_id);
     const teams = Array.isArray(e?.teams) ? e.teams.map(text).join(" ") : "";
-    const search = searchable([q.question, q.answer, q.category, q.kind, e?.title, seriesEpisode(e), teams].join(" "));
+    const players = Array.isArray(q.attempts) ? q.attempts.map(a => text(a?.player)).filter(Boolean).join(" ") : "";
+    const search = searchable([q.question, q.set_intro, q.answer, q.category, q.kind, e?.title, seriesEpisode(e), teams, players].join(" "));
     return { ...q, search };
   });
   // Question keys survive rebuilds: video, cue start, and order among questions that share that start.
@@ -407,7 +408,11 @@ get("series").addEventListener("change", () => { fillEpisodes(); applyFilters();
 get("episode").addEventListener("change", applyFilters);
 get("category").addEventListener("change", applyFilters);
 get("kind").addEventListener("change", applyFilters);
-get("query").addEventListener("input", applyFilters);
+let queryTimer = 0;
+get("query").addEventListener("input", () => {
+  clearTimeout(queryTimer);
+  queryTimer = setTimeout(applyFilters, 100);
+});
 get("stats").addEventListener("toggle", renderStats);
 get("reset").addEventListener("click", () => {
   get("filters").reset();

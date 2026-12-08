@@ -198,7 +198,11 @@ const names = Object.keys(brackets).sort((a, b) => b.localeCompare(a, "en", { nu
 const hostOf = new Map((bank.episodes || []).map(e => [e.competition, e.host]));
 for (const name of names) select.add(new Option(hostOf.get(name) ? name + " · " + hostOf.get(name) : name, name));
 const preferred = params.get("competition");
-select.value = names.includes(preferred) ? preferred : names.find(n => brackets[n].stages.some(s => s.name === "Final")) || names[0];
+// Open on the competition that aired most recently, even mid-series.
+const lastAired = new Map();
+for (const e of bank.episodes || []) if (e.air_date && e.air_date > (lastAired.get(e.competition) || "")) lastAired.set(e.competition, e.air_date);
+const latest = names.reduce((best, n) => (lastAired.get(n) || "") > (lastAired.get(best) || "") ? n : best, names[0]);
+select.value = names.includes(preferred) ? preferred : latest;
 select.addEventListener("change", () => { history.replaceState(null, "", href("bracket.html", { competition: select.value, view: params.has("view") || view !== (narrow.matches ? "rounds" : "bracket") ? view : null })); render(); });
 for (const b of document.querySelectorAll(".view-switch button")) b.addEventListener("click", () => setView(b.dataset.view, true));
 get("following").querySelector("button").addEventListener("click", () => highlight(null));
