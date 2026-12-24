@@ -115,17 +115,26 @@ function renderThemes(s, n) {
       const qs = t.questions.map(k => byMoment.get(k[0] + "|" + k[1])).filter(Boolean);
       // A spread across the theme rather than its first few, which are often one bonus set.
       const step = Math.max(1, Math.floor(qs.length / 6));
-      box.append(also, clueLinks(qs.filter((_, i) => i % step === 0).slice(0, 6))); d.append(box);
+      const label = t.answers.slice(0, 3).map(a => a[0]).join(", ");
+      const drill = el("button", "Drill this theme (SM-2 flashcards) →", "btn srs-drill");
+      drill.type = "button";
+      drill.addEventListener("click", () => startSrsScope("Theme: " + label, qs));
+      box.append(also, clueLinks(qs.filter((_, i) => i % step === 0).slice(0, 6)), drill); d.append(box);
     });
     li.append(d); canon.append(li);
   }
   return shown;
 }
 function render() {
-  const s = subjects.get(select.value), n = Number(size.value), themed = view === "themes";
+  const s = subjects.get(select.value), n = Number(size.value), themed = view === "themes", srs = view === "srs";
   for (const b of document.querySelectorAll(".study-switch button")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
-  get("canon-note").textContent = themed ? "Groups of questions about the same kind of thing, biggest first. Open one to see its commonest answers and some of its clues."
+  get("canon-note").textContent = srs
+    ? "Spaced-repetition flashcards (SM-2) drawn from this subject's recurring canon. Progress stays in this browser. Space reveals; 1–4 rates recall."
+    : themed ? "Groups of questions about the same kind of thing, biggest first. Open one to see its commonest answers and some of its clues."
     : "Single answers, most-asked first. Open one to see the clues that led to it. Answers given as bare numbers or single letters are left out.";
+  const canon = get("study-canon"), srsBox = get("srs-deck");
+  canon.hidden = srs;
+  srsBox.hidden = !srs;
   const shown = themed ? renderThemes(s, n) : s.listable.slice(0, n);
   const covered = themed ? themeCover(s.name, n) : s.cover(n);
   const here = new URL(location.href); here.search = new URLSearchParams(n === 100 ? { subject: s.name } : { subject: s.name, size: String(n) });
@@ -139,21 +148,28 @@ function render() {
     [pct(s.once / s.total), "of questions have an answer that never came up again"],
   ]) { const f = el("div", "", "figure"); f.append(el("strong", value), el("span", label)); figures.append(f); }
 
-  const canon = get("study-canon"); if (!themed) canon.replaceChildren();
-  for (const t of themed ? [] : shown) {
-    const li = el("li"), d = el("details"), sum = el("summary");
-    sum.append(el("b", t.label), el("span", fmt(t.n) + " times")); d.append(sum);
-    // Clues are built when the topic is first opened.
-    d.addEventListener("toggle", () => {
-      if (!d.open || d.querySelector(".clues")) return;
-      const box = el("div", "", "clues"), ul = clueLinks(t.questions.slice(0, 6));
-      const links = el("p"), wiki = el("a", "Wikipedia"), more = el("a", "All " + fmt(t.n) + " questions");
-      wiki.href = "https://en.wikipedia.org/wiki/Special:Search?" + new URLSearchParams({ search: t.label, go: "Go" }); wiki.target = "_blank"; wiki.rel = "noopener noreferrer";
-      more.href = href("index.html", { q: t.label, category: s.name });
-      links.append(wiki); if (t.n > 6) links.append(more);
-      box.append(ul, links); d.append(box);
-    });
-    li.append(d); canon.append(li);
+  if (srs) {
+    renderSrsDeck(s);
+  } else if (!themed) {
+    canon.replaceChildren();
+    for (const t of shown) {
+      const li = el("li"), d = el("details"), sum = el("summary");
+      sum.append(el("b", t.label), el("span", fmt(t.n) + " times")); d.append(sum);
+      // Clues are built when the topic is first opened.
+      d.addEventListener("toggle", () => {
+        if (!d.open || d.querySelector(".clues")) return;
+        const box = el("div", "", "clues"), ul = clueLinks(t.questions.slice(0, 6));
+        const links = el("p"), wiki = el("a", "Wikipedia"), more = el("a", "All " + fmt(t.n) + " questions");
+        wiki.href = "https://en.wikipedia.org/wiki/Special:Search?" + new URLSearchParams({ search: t.label, go: "Go" }); wiki.target = "_blank"; wiki.rel = "noopener noreferrer";
+        more.href = href("index.html", { q: t.label, category: s.name });
+        const drill = el("button", "Drill (SM-2)", "btn srs-drill");
+        drill.type = "button";
+        drill.addEventListener("click", () => startSrsScope(t.label, t.questions));
+        links.append(wiki); if (t.n > 6) links.append(more);
+        box.append(ul, links, drill); d.append(box);
+      });
+      li.append(d); canon.append(li);
+    }
   }
   const list = get("study-books"); list.replaceChildren();
   const mine = books[s.name] || [];
@@ -164,10 +180,201 @@ function render() {
     li.append(a, el("small", [b.author, b.year].filter(Boolean).join(", ")), el("p", b.why)); list.append(li);
   }
 }
+
+// --- Spaced-Repetition Flashcard Engine (SM-2, browser localStorage) ---
+const SRS_KEY = "uc-srs-v1";
+const DAY_MS = 86400000;
+function loadSrs() { try { return JSON.parse(localStorage.getItem(SRS_KEY)) || {}; } catch { return {}; } }
+function saveSrs(db) { try { localStorage.setItem(SRS_KEY, JSON.stringify(db)); } catch {} }
+function cardId(q) { return q.video_id + "|" + q.start; }
+
+// SM-2 next interval & ease calculation (quality: 1=Again, 2=Hard, 3=Good, 4=Easy).
+function sm2Next(prev, quality, now = Date.now()) {
+  let reps = prev?.reps || 0;
+  let interval = prev?.interval || 0;
+  let ease = prev?.ease || 2.5;
+  let lapses = prev?.lapses || 0;
+  if (quality === 1) {
+    reps = 0; interval = 0; lapses++;
+    ease = Math.max(1.3, ease - 0.2);
+  } else {
+    if (reps === 0) interval = quality === 2 ? 1 : quality === 3 ? 1 : 4;
+    else if (reps === 1) interval = quality === 2 ? 2 : quality === 3 ? 6 : 8;
+    else {
+      const mult = quality === 2 ? 1.2 : quality === 3 ? ease : ease * 1.3;
+      interval = Math.max(1, Math.round(interval * mult));
+    }
+    reps++;
+    if (quality === 2) ease = Math.max(1.3, ease - 0.15);
+    else if (quality === 4) ease = Math.min(3.2, ease + 0.15);
+  }
+  return { reps, interval, ease: Math.round(ease * 100) / 100, lapses, due: now + interval * DAY_MS, last: now };
+}
+
+const srsState = { scopeLabel: null, scopeCards: null, queue: [], revealed: false, reviewedToday: 0 };
+
+function subjectCanonPool(s) {
+  // Draw up to 120 high-yield cards across top recurring answers (at most 2 clues per answer for variety).
+  const out = [];
+  const seen = new Set();
+  for (const t of s.listable.slice(0, 80)) {
+    for (const q of t.questions.slice(0, 2)) {
+      const id = cardId(q);
+      if (!seen.has(id)) { seen.add(id); out.push(q); }
+    }
+  }
+  return out;
+}
+
+function buildSrsQueue(cards) {
+  const db = loadSrs(), now = Date.now();
+  const due = [], fresh = [];
+  for (const q of cards) {
+    const rec = db[cardId(q)];
+    if (!rec) fresh.push(q);
+    else if (rec.due <= now) due.push([rec.due, q]);
+  }
+  due.sort((a, b) => a[0] - b[0]);
+  return [...due.map(x => x[1]), ...fresh.slice(0, 25)];
+}
+
+function startSrsScope(label, cards) {
+  srsState.scopeLabel = label;
+  srsState.scopeCards = cards;
+  srsState.queue = buildSrsQueue(cards);
+  srsState.revealed = false;
+  view = "srs";
+  render();
+  get("srs-deck").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderSrsDeck(s) {
+  const box = get("srs-deck");
+  box.replaceChildren();
+  const pool = srsState.scopeCards || subjectCanonPool(s);
+  const scopeName = srsState.scopeLabel || (s.name + " high-yield canon");
+  if (!srsState.queue.length && !srsState.reviewedToday) srsState.queue = buildSrsQueue(pool);
+
+  const db = loadSrs(), now = Date.now();
+  let dueCount = 0, masteredCount = 0, learningCount = 0;
+  for (const q of pool) {
+    const r = db[cardId(q)];
+    if (!r) continue;
+    if (r.due <= now) dueCount++;
+    if (r.interval >= 7) masteredCount++;
+    else learningCount++;
+  }
+
+  const barEl = el("div", "", "srs-bar");
+  barEl.append(
+    el("strong", scopeName),
+    el("span", `Due: ${dueCount} · Mastered (≥7d): ${masteredCount} · Learning: ${learningCount} · Done this session: ${srsState.reviewedToday}`, "srs-counts"),
+  );
+  const ctrls = el("div", "", "srs-ctrls");
+  if (srsState.scopeCards) {
+    const clear = el("button", "Back to full " + s.name + " canon", "btn");
+    clear.type = "button";
+    clear.addEventListener("click", () => { srsState.scopeCards = null; srsState.scopeLabel = null; srsState.queue = buildSrsQueue(subjectCanonPool(s)); srsState.revealed = false; renderSrsDeck(s); });
+    ctrls.append(clear);
+  }
+  const reset = el("button", "Reset subject progress", "btn");
+  reset.type = "button";
+  reset.addEventListener("click", () => {
+    if (!confirm("Reset SM-2 progress for this deck?")) return;
+    const d = loadSrs();
+    for (const q of pool) delete d[cardId(q)];
+    saveSrs(d);
+    srsState.reviewedToday = 0;
+    srsState.queue = buildSrsQueue(pool);
+    srsState.revealed = false;
+    renderSrsDeck(s);
+  });
+  ctrls.append(reset);
+  barEl.append(ctrls);
+  box.append(barEl);
+
+  if (!srsState.queue.length) {
+    const done = el("div", "", "srs-card");
+    done.append(el("h3", "All caught up!"), el("p", "No cards are due right now in " + scopeName + ". Come back tomorrow or drill another theme."));
+    const more = el("button", "Study 15 more new cards", "btn primary");
+    more.type = "button";
+    more.addEventListener("click", () => {
+      const fresh = pool.filter(q => !loadSrs()[cardId(q)]).slice(0, 15);
+      srsState.queue = fresh.length ? fresh : pool.slice(0, 15);
+      srsState.revealed = false;
+      renderSrsDeck(s);
+    });
+    done.append(more);
+    box.append(done);
+    return;
+  }
+
+  const q = srsState.queue[0];
+  const rec = db[cardId(q)];
+  const ep = episodes.get(q.video_id);
+  const card = el("article", "", "srs-card");
+  const statusTxt = !rec ? "New card" : rec.interval ? `Review · prev interval ${rec.interval}d` : "Relearning";
+  card.append(el("p", `${q.category} / ${q.kind} · ${statusTxt} · ${srsState.queue.length} left in session`, "srs-kicker"));
+  if (q.set_intro) card.append(el("p", "From the set: " + q.set_intro, "set-intro"));
+  card.append(el("h3", q.question, "srs-q"));
+
+  if (!srsState.revealed) {
+    const rev = el("button", "Reveal answer ", "btn primary");
+    rev.type = "button"; rev.dataset.srsKey = " ";
+    rev.append(el("kbd", "space"));
+    rev.addEventListener("click", () => { srsState.revealed = true; renderSrsDeck(s); });
+    card.append(el("div", "", "srs-actions"));
+    card.lastChild.append(rev);
+  } else {
+    const ansBox = el("div", "", "srs-ans-box");
+    ansBox.append(el("div", q.answer, "srs-answer"));
+    const metaLine = el("p", "", "srs-meta");
+    const open = el("a", "Open in question bank ↗");
+    open.href = href("index.html", { video: q.video_id, at: String(q.start) });
+    metaLine.append([ep?.competition, ep?.teams?.join(" v "), ep?.air_date?.slice(0, 4)].filter(Boolean).join(" · "), " · ", open);
+    ansBox.append(metaLine);
+    card.append(ansBox);
+
+    const rateRow = el("div", "", "srs-actions");
+    for (const [qual, name, cls] of [[1, "Again", "srs-again"], [2, "Hard", "srs-hard"], [3, "Good", "srs-good"], [4, "Easy", "srs-easy"]]) {
+      const preview = sm2Next(rec, qual, now);
+      const iv = qual === 1 ? "now" : preview.interval + "d";
+      const b = el("button", `${name} (${iv}) `, "btn " + cls);
+      b.type = "button"; b.dataset.srsKey = String(qual);
+      b.append(el("kbd", String(qual)));
+      b.addEventListener("click", () => {
+        const d = loadSrs();
+        d[cardId(q)] = sm2Next(rec, qual, Date.now());
+        saveSrs(d);
+        srsState.queue.shift();
+        if (qual === 1) srsState.queue.splice(Math.min(3, srsState.queue.length), 0, q);
+        else srsState.reviewedToday++;
+        srsState.revealed = false;
+        renderSrsDeck(s);
+      });
+      rateRow.append(b);
+    }
+    card.append(rateRow);
+  }
+  box.append(card);
+}
+
+document.addEventListener("keydown", ev => {
+  if (view !== "srs" || ev.metaKey || ev.ctrlKey || ev.altKey || ev.target.closest("input, select, textarea, a")) return;
+  const k = ev.key === " " ? " " : ev.key.toLowerCase();
+  if (ev.target.closest("button") && k === " ") return;
+  const btn = get("srs-deck")?.querySelector(`button[data-srs-key="${k}"]`);
+  if (btn) { ev.preventDefault(); btn.click(); }
+});
 const params = new URLSearchParams(location.search);
 select.value = subjects.has(params.get("subject")) && [...select.options].some(o => o.value === params.get("subject")) ? params.get("subject") : order[0].name;
 if ([...size.options].some(o => o.value === params.get("size"))) size.value = params.get("size");
-select.addEventListener("change", render); size.addEventListener("change", render);
-for (const b of document.querySelectorAll(".study-switch button")) b.addEventListener("click", () => { view = b.dataset.view; render(); });
-if (!Object.keys(themes).length) document.querySelector(".study-switch").hidden = true;
+select.addEventListener("change", () => { srsState.scopeCards = null; srsState.scopeLabel = null; srsState.queue = []; srsState.revealed = false; render(); });
+size.addEventListener("change", render);
+for (const b of document.querySelectorAll(".study-switch button")) b.addEventListener("click", () => {
+  view = b.dataset.view;
+  if (view === "srs" && !srsState.queue.length) srsState.queue = buildSrsQueue(srsState.scopeCards || subjectCanonPool(subjects.get(select.value)));
+  render();
+});
+if (!Object.keys(themes).length) document.querySelector(".study-switch button[data-view='themes']").hidden = true;
 overview(); render();

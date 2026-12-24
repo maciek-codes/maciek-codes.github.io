@@ -643,3 +643,27 @@ tr.flash { animation: matchFlash 1.4s ease; }
 .grade-badge.miss { background: rgba(255,184,28,.18); color: #ffe08a; border: 1px solid rgba(255,184,28,.4); }
 .play-radar { margin: 14px 0 4px; font-size: 13px; color: #c9d2ff; }
 @media (max-width: 600px) { .guess-form { flex-direction: column; } }
+
+/* Semantic related clues (index.html) & SM-2 Flashcards (study.html) */
+.related { margin-top: 14px; border-top: 1px solid rgba(255,255,255,.15); padding-top: 12px; }
+.related .rel-meta { color: #b9c5ff; font-size: 13px; }
+.srs-drill { margin-top: 10px; font-size: 13px; min-height: 34px; padding: 5px 11px; }
+.srs-deck { margin-top: 12px; }
+.srs-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); margin-bottom: 14px; }
+.srs-counts { font-size: 13px; color: var(--muted); }
+.srs-ctrls { display: flex; gap: 8px; flex-wrap: wrap; }
+.srs-ctrls .btn { min-height: 34px; padding: 5px 10px; font-size: 12.5px; }
+.srs-card { background: var(--navy); color: #fff; border-radius: 12px; padding: clamp(20px, 3vw, 32px); box-shadow: 0 5px 0 var(--studio); }
+.srs-kicker { color: var(--amber); font-size: 13px; font-weight: 650; margin-bottom: 12px; }
+.srs-q { font: 500 clamp(19px, 2.2vw, 25px)/1.35 var(--sans); color: #fff; margin: 0 0 18px; }
+.srs-ans-box { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.18); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
+.srs-answer { font: 800 22px/1.2 var(--display); color: var(--amber); }
+.srs-meta { font-size: 13px; color: #c9d2ff; margin-top: 6px; }
+.srs-meta a { color: #fff; }
+.srs-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.srs-actions .btn { min-height: 40px; }
+.srs-actions .srs-again { background: #7f1d1d; color: #fff; border-color: #b91c1c; }
+.srs-actions .srs-hard { background: #78350f; color: #fff; border-color: #b45309; }
+.srs-actions .srs-good { background: #14532d; color: #fff; border-color: #15803d; }
+.srs-actions .srs-easy { background: #1e3a8a; color: #fff; border-color: #2563eb; }
+.srs-actions kbd { opacity: .8; font-size: 11px; margin-left: 3px; }

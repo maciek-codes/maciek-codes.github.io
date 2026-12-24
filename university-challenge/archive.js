@@ -6,7 +6,7 @@ const number = new Intl.NumberFormat("en-GB");
 const date = new Intl.DateTimeFormat("en-GB", {
   day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
 });
-const state = { episodes: new Map(), questions: [], byKey: new Map(), byRepeat: new Map(), matches: [], index: 0, page: 0, picked: false, daily: null };
+const state = { episodes: new Map(), questions: [], byKey: new Map(), byBankIndex: new Map(), byRepeat: new Map(), matches: [], index: 0, page: 0, picked: false, daily: null };
 // URL parameter <-> filter control.
 const FILTER_PARAMS = [["series", "competition"], ["episode", "video"], ["kind", "kind"], ["category", "category"], ["query", "q"]];
 
@@ -130,6 +130,34 @@ function showRepeats(clue) {
   box.append(head, list);
 }
 
+// Semantically related questions from other broadcasts (BAAI/bge-small-en-v1.5 embeddings in related.js).
+function showRelated(clue) {
+  const box = get("related");
+  if (!box) return;
+  box.replaceChildren();
+  const relTable = Array.isArray(globalThis.questionRelated) ? globalThis.questionRelated : null;
+  const ids = relTable && clue.bankIndex != null ? (relTable[clue.bankIndex] || []) : [];
+  const repeatSet = new Set(clue.rep ? (state.byRepeat.get(clue.rep) || []) : []);
+  const others = ids.map(i => state.byBankIndex.get(i)).filter(q => q && q !== clue && !repeatSet.has(q)).slice(0, 4);
+  box.hidden = !others.length;
+  if (!others.length) return;
+  const head = document.createElement("p");
+  head.textContent = "Related clues by meaning:";
+  const list = document.createElement("ul");
+  for (const q of others) {
+    const e = state.episodes.get(q.video_id), li = document.createElement("li"), a = document.createElement("a");
+    a.href = questionUrl(q);
+    const preview = q.question.length > 92 ? q.question.slice(0, 91).trimEnd() + "…" : q.question;
+    a.textContent = preview;
+    a.title = [seriesEpisode(e), q.category, "Answer: " + q.answer].filter(Boolean).join(" · ");
+    const meta = document.createElement("span");
+    meta.className = "rel-meta";
+    meta.textContent = " (" + [seriesEpisode(e), q.answer].filter(Boolean).join(" · ") + ")";
+    li.append(a, meta); list.append(li);
+  }
+  box.append(head, list);
+}
+
 // A link that opens exactly this question, whatever filters are in place.
 function questionUrl(clue) {
   const u = new URL("index.html", location.href);
@@ -219,6 +247,7 @@ function renderQuestion() {
   get("permalink").textContent = "Copy link";
   showAttempts(clue.attempts);
   showRepeats(clue);
+  showRelated(clue);
   showAnswer(false);
   get("next-question").disabled = state.matches.length < 2;
   get("shuffle").disabled = state.questions.length < 2;
@@ -343,12 +372,17 @@ async function loadBank() {
   const bank = globalThis.questionBank;
   if (!Array.isArray(bank.episodes) || !Array.isArray(bank.questions)) throw new Error("Invalid bank");
   state.episodes = new Map(bank.episodes.filter(e => e && typeof e.id === "string").map(e => [e.id, e]));
-  state.questions = bank.questions.filter(q => q && text(q.question) && text(q.answer)).map(q => {
+  state.questions = [];
+  state.byBankIndex = new Map();
+  bank.questions.forEach((q, bankIndex) => {
+    if (!q || !text(q.question) || !text(q.answer)) return;
     const e = state.episodes.get(q.video_id);
     const teams = Array.isArray(e?.teams) ? e.teams.map(text).join(" ") : "";
     const players = Array.isArray(q.attempts) ? q.attempts.map(a => text(a?.player)).filter(Boolean).join(" ") : "";
     const search = searchable([q.question, q.set_intro, q.answer, q.category, q.kind, e?.title, seriesEpisode(e), teams, players].join(" "));
-    return { ...q, search };
+    const item = { ...q, bankIndex, search };
+    state.questions.push(item);
+    state.byBankIndex.set(bankIndex, item);
   });
   // Question keys survive rebuilds: video, cue start, and order among questions that share that start.
   state.byKey = new Map();
