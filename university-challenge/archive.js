@@ -6,7 +6,7 @@ const number = new Intl.NumberFormat("en-GB");
 const date = new Intl.DateTimeFormat("en-GB", {
   day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
 });
-const state = { episodes: new Map(), questions: [], byKey: new Map(), byBankIndex: new Map(), byRepeat: new Map(), matches: [], index: 0, page: 0, picked: false, daily: null };
+const state = { episodes: new Map(), questions: [], byKey: new Map(), byBankIndex: new Map(), byRepeat: new Map(), related: null, matches: [], index: 0, page: 0, picked: false, daily: null };
 // URL parameter <-> filter control.
 const FILTER_PARAMS = [["series", "competition"], ["episode", "video"], ["kind", "kind"], ["category", "category"], ["query", "q"]];
 
@@ -130,12 +130,22 @@ function showRepeats(clue) {
   box.append(head, list);
 }
 
+// Must match order_fingerprint in uc/topics.py.
+function orderFingerprint(questions) {
+  let h = 0x811c9dc5;
+  for (const q of questions) {
+    const key = q.video_id + Math.floor(q.start) + ";";
+    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193);
+  }
+  return h >>> 0;
+}
+
 // Semantically related questions from other broadcasts (BAAI/bge-small-en-v1.5 embeddings in related.js).
 function showRelated(clue) {
   const box = get("related");
   if (!box) return;
   box.replaceChildren();
-  const relTable = Array.isArray(globalThis.questionRelated) ? globalThis.questionRelated : null;
+  const relTable = state.related;
   const ids = relTable && clue.bankIndex != null ? (relTable[clue.bankIndex] || []) : [];
   const repeatSet = new Set(clue.rep ? (state.byRepeat.get(clue.rep) || []) : []);
   const others = ids.map(i => state.byBankIndex.get(i)).filter(q => q && q !== clue && !repeatSet.has(q)).slice(0, 4);
@@ -374,6 +384,9 @@ async function loadBank() {
   state.episodes = new Map(bank.episodes.filter(e => e && typeof e.id === "string").map(e => [e.id, e]));
   state.questions = [];
   state.byBankIndex = new Map();
+  // related.js points at positions in bank.js, so one left over from an earlier build would name the wrong questions.
+  state.related = Array.isArray(globalThis.questionRelated)
+    && globalThis.questionRelatedFor === orderFingerprint(bank.questions) ? globalThis.questionRelated : null;
   bank.questions.forEach((q, bankIndex) => {
     if (!q || !text(q.question) || !text(q.answer)) return;
     const e = state.episodes.get(q.video_id);

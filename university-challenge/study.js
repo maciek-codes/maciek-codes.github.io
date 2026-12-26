@@ -4,7 +4,8 @@ const bank = globalThis.questionBank;
 const books = globalThis.studyBooks || {};
 const themes = globalThis.studyTopics || {};
 const byMoment = new Map(bank.questions.map(q => [q.video_id + "|" + q.start, q]));
-let view = Object.keys(themes).length ? "themes" : "answers";
+const defaultView = Object.keys(themes).length ? "themes" : "answers";
+let view = defaultView;
 const get = id => document.getElementById(id);
 const fmt = n => new Intl.NumberFormat("en-GB").format(n);
 const pct = x => Math.round(100 * x) + "%";
@@ -87,7 +88,7 @@ function renderSubjects() {
   for (const s of order) {
     const li = el("li"), b = el("button", s.name, "pick"); b.type = "button";
     if (s.name === select.value) li.className = "current";
-    b.addEventListener("click", () => { select.value = s.name; render(); get("subject").scrollIntoView(); });
+    b.addEventListener("click", () => { selectSubject(s.name); get("subject").scrollIntoView(); });
     const themed = themeCover(s.name, 100), track = bar(s.cover(100));
     if (themed != null) { const tick = el("b"); tick.style.left = 100 * themed + "%"; track.append(tick); }
     li.append(b, el("span", pct(s.cover(100)) + " by answer" + (themed != null ? " · " + pct(themed) + " by theme" : "")), track); list.append(li);
@@ -125,7 +126,7 @@ function renderThemes(s, n) {
   }
   return shown;
 }
-function render() {
+function render(focusSrs = false) {
   const s = subjects.get(select.value), n = Number(size.value), themed = view === "themes", srs = view === "srs";
   for (const b of document.querySelectorAll(".study-switch button")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
   get("canon-note").textContent = srs
@@ -137,7 +138,10 @@ function render() {
   srsBox.hidden = !srs;
   const shown = themed ? renderThemes(s, n) : s.listable.slice(0, n);
   const covered = themed ? themeCover(s.name, n) : s.cover(n);
-  const here = new URL(location.href); here.search = new URLSearchParams(n === 100 ? { subject: s.name } : { subject: s.name, size: String(n) });
+  const urlParams = { subject: s.name };
+  if (n !== 100) urlParams.size = String(n);
+  if (view !== defaultView) urlParams.view = view;
+  const here = new URL(location.href); here.search = new URLSearchParams(urlParams);
   if (here.href !== location.href) history.replaceState(null, "", here);
   renderSubjects();
   get("subject-heading").textContent = s.name;
@@ -149,7 +153,7 @@ function render() {
   ]) { const f = el("div", "", "figure"); f.append(el("strong", value), el("span", label)); figures.append(f); }
 
   if (srs) {
-    renderSrsDeck(s);
+    renderSrsDeck(s, focusSrs);
   } else if (!themed) {
     canon.replaceChildren();
     for (const t of shown) {
@@ -211,7 +215,21 @@ function sm2Next(prev, quality, now = Date.now()) {
   return { reps, interval, ease: Math.round(ease * 100) / 100, lapses, due: now + interval * DAY_MS, last: now };
 }
 
-const srsState = { scopeLabel: null, scopeCards: null, queue: [], revealed: false, reviewedToday: 0 };
+const srsState = { deckKey: null, scopeLabel: null, scopeCards: null, queue: [], revealed: false, reviewedToday: 0 };
+
+function resetSrsDeck() {
+  srsState.scopeCards = null;
+  srsState.scopeLabel = null;
+  srsState.deckKey = null;
+  srsState.queue = [];
+  srsState.revealed = false;
+}
+
+function selectSubject(name) {
+  select.value = name;
+  resetSrsDeck();
+  render(view === "srs");
+}
 
 function subjectCanonPool(s) {
   // Draw up to 120 high-yield cards across top recurring answers (at most 2 clues per answer for variety).
@@ -241,19 +259,25 @@ function buildSrsQueue(cards) {
 function startSrsScope(label, cards) {
   srsState.scopeLabel = label;
   srsState.scopeCards = cards;
+  srsState.deckKey = select.value + "|" + label;
   srsState.queue = buildSrsQueue(cards);
   srsState.revealed = false;
   view = "srs";
-  render();
+  render(true);
   get("srs-deck").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-function renderSrsDeck(s) {
+function renderSrsDeck(s, focusAction = false) {
   const box = get("srs-deck");
   box.replaceChildren();
   const pool = srsState.scopeCards || subjectCanonPool(s);
   const scopeName = srsState.scopeLabel || (s.name + " high-yield canon");
-  if (!srsState.queue.length && !srsState.reviewedToday) srsState.queue = buildSrsQueue(pool);
+  const deckKey = s.name + "|" + (srsState.scopeLabel || "");
+  if (srsState.deckKey !== deckKey) {
+    srsState.deckKey = deckKey;
+    srsState.queue = buildSrsQueue(pool);
+    srsState.revealed = false;
+  }
 
   const db = loadSrs(), now = Date.now();
   let dueCount = 0, masteredCount = 0, learningCount = 0;
@@ -274,20 +298,19 @@ function renderSrsDeck(s) {
   if (srsState.scopeCards) {
     const clear = el("button", "Back to full " + s.name + " canon", "btn");
     clear.type = "button";
-    clear.addEventListener("click", () => { srsState.scopeCards = null; srsState.scopeLabel = null; srsState.queue = buildSrsQueue(subjectCanonPool(s)); srsState.revealed = false; renderSrsDeck(s); });
+    clear.addEventListener("click", () => { resetSrsDeck(); renderSrsDeck(s, true); });
     ctrls.append(clear);
   }
-  const reset = el("button", "Reset subject progress", "btn");
+  const reset = el("button", srsState.scopeCards ? "Reset deck progress" : "Reset subject progress", "btn");
   reset.type = "button";
   reset.addEventListener("click", () => {
     if (!confirm("Reset SM-2 progress for this deck?")) return;
     const d = loadSrs();
     for (const q of pool) delete d[cardId(q)];
     saveSrs(d);
-    srsState.reviewedToday = 0;
     srsState.queue = buildSrsQueue(pool);
     srsState.revealed = false;
-    renderSrsDeck(s);
+    renderSrsDeck(s, true);
   });
   ctrls.append(reset);
   barEl.append(ctrls);
@@ -296,15 +319,32 @@ function renderSrsDeck(s) {
   if (!srsState.queue.length) {
     const done = el("div", "", "srs-card");
     done.append(el("h3", "All caught up!"), el("p", "No cards are due right now in " + scopeName + ". Come back tomorrow or drill another theme."));
-    const more = el("button", "Study 15 more new cards", "btn primary");
-    more.type = "button";
-    more.addEventListener("click", () => {
-      const fresh = pool.filter(q => !loadSrs()[cardId(q)]).slice(0, 15);
-      srsState.queue = fresh.length ? fresh : pool.slice(0, 15);
-      srsState.revealed = false;
-      renderSrsDeck(s);
-    });
-    done.append(more);
+    const fresh = pool.filter(q => !db[cardId(q)]);
+    const count = Math.min(15, fresh.length || pool.length);
+    if (count) {
+      const label = fresh.length
+        ? `Study ${count} more new ${count === 1 ? "card" : "cards"}`
+        : `Practice ${count} earliest-due ${count === 1 ? "card" : "cards"}`;
+      const more = el("button", label, "btn primary");
+      more.type = "button";
+      more.addEventListener("click", () => {
+        const nowDb = loadSrs();
+        const remFresh = pool.filter(q => !nowDb[cardId(q)]);
+        if (remFresh.length) {
+          srsState.queue = remFresh.slice(0, 15);
+        } else {
+          srsState.queue = [...pool]
+            .sort((a, b) => (nowDb[cardId(a)]?.due || 0) - (nowDb[cardId(b)]?.due || 0))
+            .slice(0, 15);
+        }
+        srsState.revealed = false;
+        renderSrsDeck(s, true);
+      });
+      done.append(more);
+      box.append(done);
+      if (focusAction) more.focus({ preventScroll: true });
+      return;
+    }
     box.append(done);
     return;
   }
@@ -318,13 +358,15 @@ function renderSrsDeck(s) {
   if (q.set_intro) card.append(el("p", "From the set: " + q.set_intro, "set-intro"));
   card.append(el("h3", q.question, "srs-q"));
 
+  let focusTarget = null;
   if (!srsState.revealed) {
     const rev = el("button", "Reveal answer ", "btn primary");
     rev.type = "button"; rev.dataset.srsKey = " ";
     rev.append(el("kbd", "space"));
-    rev.addEventListener("click", () => { srsState.revealed = true; renderSrsDeck(s); });
+    rev.addEventListener("click", () => { srsState.revealed = true; renderSrsDeck(s, true); });
     card.append(el("div", "", "srs-actions"));
     card.lastChild.append(rev);
+    focusTarget = rev;
   } else {
     const ansBox = el("div", "", "srs-ans-box");
     ansBox.append(el("div", q.answer, "srs-answer"));
@@ -350,31 +392,37 @@ function renderSrsDeck(s) {
         if (qual === 1) srsState.queue.splice(Math.min(3, srsState.queue.length), 0, q);
         else srsState.reviewedToday++;
         srsState.revealed = false;
-        renderSrsDeck(s);
+        renderSrsDeck(s, true);
       });
       rateRow.append(b);
+      if (qual === 3) focusTarget = b;
     }
     card.append(rateRow);
   }
   box.append(card);
+  if (focusAction && focusTarget) focusTarget.focus({ preventScroll: true });
 }
 
 document.addEventListener("keydown", ev => {
   if (view !== "srs" || ev.metaKey || ev.ctrlKey || ev.altKey || ev.target.closest("input, select, textarea, a")) return;
   const k = ev.key === " " ? " " : ev.key.toLowerCase();
-  if (ev.target.closest("button") && k === " ") return;
-  const btn = get("srs-deck")?.querySelector(`button[data-srs-key="${k}"]`);
+  if (ev.target.closest("button") && (k === " " || k === "enter")) return;
+  const lookup = k === "enter" ? " " : k;
+  const btn = get("srs-deck")?.querySelector(`button[data-srs-key="${lookup}"]`);
   if (btn) { ev.preventDefault(); btn.click(); }
 });
 const params = new URLSearchParams(location.search);
 select.value = subjects.has(params.get("subject")) && [...select.options].some(o => o.value === params.get("subject")) ? params.get("subject") : order[0].name;
 if ([...size.options].some(o => o.value === params.get("size"))) size.value = params.get("size");
-select.addEventListener("change", () => { srsState.scopeCards = null; srsState.scopeLabel = null; srsState.queue = []; srsState.revealed = false; render(); });
-size.addEventListener("change", render);
+const requestedView = params.get("view");
+if (requestedView === "answers" || requestedView === "srs" || (requestedView === "themes" && Object.keys(themes).length)) {
+  view = requestedView;
+}
+select.addEventListener("change", () => selectSubject(select.value));
+size.addEventListener("change", () => render());
 for (const b of document.querySelectorAll(".study-switch button")) b.addEventListener("click", () => {
   view = b.dataset.view;
-  if (view === "srs" && !srsState.queue.length) srsState.queue = buildSrsQueue(srsState.scopeCards || subjectCanonPool(subjects.get(select.value)));
-  render();
+  render(view === "srs");
 });
 if (!Object.keys(themes).length) document.querySelector(".study-switch button[data-view='themes']").hidden = true;
 overview(); render();
