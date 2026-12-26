@@ -173,22 +173,183 @@ function weakCategories() {
     .sort((a, b) => a.acc - b.acc || b.n - a.n);
 }
 
-// Populate setup controls.
-const category = get("play-category");
+// Populate setup controls & multi-category picker.
+const picker = get("category-picker");
+const catChips = get("play-categories");
+const catSummary = get("cat-summary");
+const catAllBtn = get("cat-all");
+const catWeakBtn = get("cat-weak");
+const matchBonusesCheck = get("play-match-bonuses");
+const catBonusWrap = get("cat-bonus-wrap");
+const catNote = get("cat-note");
 const epSelect = get("play-episode");
 const voiceSelect = get("play-voice");
-function fillCategories() {
-  const prev = category.value;
-  category.replaceChildren(new Option("All subjects", ""));
-  const weak = weakCategories();
-  if (weak.length >= 2) category.add(new Option("My weakest subjects (" + weak.slice(0, 3).map(w => w.c).join(", ") + ")", "__weak__"));
-  for (const c of [...new Set(playable.map(s => s.q.category))].sort()) {
-    const n = playable.filter(s => s.q.category === c).length;
-    if (n >= 40) category.add(new Option(c, c));
-  }
-  if ([...category.options].some(o => o.value === prev)) category.value = prev;
+
+// Available categories sorted alphabetically (exclude 0–4 starter noise buckets).
+const categoryCounts = new Map();
+for (const s of playable) {
+  const c = s.q.category;
+  if (c) categoryCounts.set(c, (categoryCounts.get(c) || 0) + 1);
 }
-fillCategories();
+const availableCategories = [...categoryCounts.entries()]
+  .filter(([, n]) => n >= 5)
+  .map(([c]) => c)
+  .sort((a, b) => a.localeCompare(b));
+const categoryLookup = new Map(availableCategories.map(c => [c.toLowerCase(), c]));
+
+const selectedCategories = new Set();
+let weakMode = false;
+
+function sortedSelected() {
+  return [...selectedCategories].sort((a, b) => a.localeCompare(b));
+}
+function activeCategorySet() {
+  if (weakMode) {
+    const weak = weakCategories().slice(0, 3).map(w => w.c).filter(c => categoryCounts.has(c));
+    if (weak.length) return new Set(weak);
+  }
+  return selectedCategories;
+}
+function matchingStarters() {
+  const active = activeCategorySet();
+  if (!active.size) return playable;
+  const filtered = playable.filter(s => active.has(s.q.category));
+  return filtered.length ? filtered : playable;
+}
+function matchingBonusSets(active) {
+  if (!active.size) return playable.map(s => s.bonuses);
+  return playable.filter(s => s.bonuses.length && s.bonuses.every(b => active.has(b.category))).map(s => s.bonuses);
+}
+function formatCategoryList(cats) {
+  if (!cats.length) return "All subjects";
+  if (cats.length <= 3) return cats.join(", ");
+  return cats.slice(0, 2).join(", ") + " +" + (cats.length - 2) + " more";
+}
+function syncCategoryUrl() {
+  try {
+    const params = new URLSearchParams(location.search);
+    if (epSelect.value) {
+      params.delete("category");
+      params.set("video", epSelect.value);
+    } else {
+      params.delete("video");
+      if (weakMode) params.set("category", "weakest");
+      else if (selectedCategories.size) params.set("category", sortedSelected().join(","));
+      else params.delete("category");
+    }
+    const qs = params.toString();
+    history.replaceState(null, "", location.pathname + (qs ? "?" + qs : "") + location.hash);
+  } catch {}
+}
+function saveCategoryPrefs() {
+  memory.writeJson("categories", weakMode ? ["__weak__"] : sortedSelected());
+  memory.write("match-bonuses", matchBonusesCheck.checked ? "1" : "0");
+}
+function renderCategoryPicker() {
+  const epActive = Boolean(epSelect.value);
+  const weak = weakCategories();
+  catWeakBtn.hidden = weak.length < 2;
+  if (weak.length < 2) weakMode = false;
+  if (!catWeakBtn.hidden) {
+    catWeakBtn.title = "Select your weakest subjects: " + weak.slice(0, 3).map(w => w.c).join(", ");
+  }
+  picker.classList.toggle("is-disabled", epActive);
+  catAllBtn.setAttribute("aria-pressed", String(!epActive && !weakMode && selectedCategories.size === 0));
+  catWeakBtn.setAttribute("aria-pressed", String(!epActive && weakMode));
+
+  const active = activeCategorySet();
+  catChips.replaceChildren();
+  for (const c of availableCategories) {
+    const chip = el("button", "", "cat-chip");
+    chip.type = "button";
+    chip.dataset.category = c;
+    const on = !epActive && (weakMode ? active.has(c) : selectedCategories.has(c));
+    chip.setAttribute("aria-pressed", String(on));
+    chip.append(c, " ", el("small", fmt(categoryCounts.get(c))));
+    chip.addEventListener("click", () => {
+      if (epSelect.value) epSelect.value = "";
+      if (weakMode) {
+        weakMode = false;
+        selectedCategories.clear();
+      }
+      if (selectedCategories.has(c)) selectedCategories.delete(c);
+      else selectedCategories.add(c);
+      saveCategoryPrefs();
+      syncCategoryUrl();
+      idle(false);
+      [...catChips.querySelectorAll("button")].find(b => b.dataset.category === c)?.focus({ preventScroll: true });
+    });
+    catChips.append(chip);
+  }
+
+  const filtered = matchingStarters();
+  const hasFilter = !epActive && active.size > 0;
+  matchBonusesCheck.disabled = !hasFilter;
+  catBonusWrap.classList.toggle("is-muted", !hasFilter);
+  if (epActive) {
+    catSummary.textContent = "Paused for full-episode play";
+    catNote.hidden = false;
+    catNote.textContent = "Click any category chip to switch back to category mix.";
+  } else if (weakMode) {
+    catSummary.textContent = "Weakest: " + formatCategoryList([...active]) + " (" + fmt(filtered.length) + " starters)";
+    catNote.hidden = true;
+  } else if (selectedCategories.size) {
+    catSummary.textContent = formatCategoryList(sortedSelected()) + " (" + fmt(filtered.length) + " starters)";
+    catNote.hidden = true;
+  } else {
+    catSummary.textContent = "All subjects (" + fmt(playable.length) + " starters)";
+    catNote.hidden = true;
+  }
+}
+
+catAllBtn.addEventListener("click", () => {
+  if (epSelect.value) epSelect.value = "";
+  weakMode = false;
+  selectedCategories.clear();
+  saveCategoryPrefs();
+  syncCategoryUrl();
+  idle(false);
+});
+catWeakBtn.addEventListener("click", () => {
+  if (weakCategories().length < 2) return;
+  if (epSelect.value) epSelect.value = "";
+  weakMode = !weakMode;
+  if (weakMode) selectedCategories.clear();
+  saveCategoryPrefs();
+  syncCategoryUrl();
+  idle(false);
+});
+matchBonusesCheck.addEventListener("change", () => {
+  saveCategoryPrefs();
+  showBest();
+});
+
+// Restore category & bonus-matching preferences (URL params override saved browser prefs).
+const savedMatchBonuses = memory.read("match-bonuses");
+if (savedMatchBonuses != null) matchBonusesCheck.checked = savedMatchBonuses !== "0";
+const urlParams = new URLSearchParams(location.search);
+const urlCats = urlParams.get("category") || urlParams.get("categories");
+if (urlCats) {
+  if (urlCats.toLowerCase() === "weakest" || urlCats === "__weak__") {
+    weakMode = weakCategories().length >= 2;
+  } else {
+    for (const raw of urlCats.split(",")) {
+      const hit = categoryLookup.get(raw.trim().toLowerCase());
+      if (hit) selectedCategories.add(hit);
+    }
+  }
+} else {
+  const savedCats = memory.readJson("categories", []);
+  if (Array.isArray(savedCats)) {
+    if (savedCats.includes("__weak__") && weakCategories().length >= 2) weakMode = true;
+    else {
+      for (const c of savedCats) {
+        const hit = categoryLookup.get(String(c).toLowerCase());
+        if (hit) selectedCategories.add(hit);
+      }
+    }
+  }
+}
 
 // Populate Episode selector (newest-first) for full-match play!
 const playableByVideo = new Map();
@@ -228,6 +389,7 @@ function button(label, cls, key, run) {
   return b;
 }
 function setActions(...buttons) { actions.replaceChildren(...buttons); buttons[0]?.focus({ preventScroll: true }); }
+function setActionsNoFocus(...buttons) { actions.replaceChildren(...buttons); }
 function setScore(delta) {
   game.score += delta;
   const box = get("score"); box.textContent = String(game.score);
@@ -240,14 +402,18 @@ function addGhost(delta) {
 function light(on) { get("nameplate").classList.toggle("lit", on); }
 function bestKey() {
   if (epSelect.value) return "best-ep-" + epSelect.value;
-  return "best-" + get("play-length").value + "-" + (category.value || "all");
+  const suffix = weakMode ? "__weak__" : selectedCategories.size ? sortedSelected().join(",") : "all";
+  return "best-" + get("play-length").value + "-" + suffix;
 }
 function showBest() {
   const best = memory.read(bestKey());
   const ep = epSelect.value ? episodes.get(epSelect.value) : null;
+  const label = weakMode ? " of your weakest subjects"
+    : selectedCategories.size ? " of " + formatCategoryList(sortedSelected())
+    : "";
   get("play-best").textContent = best == null ? ""
     : ep ? "Your best on " + (ep.teams || []).join(" v ") + ": " + best
-    : "Your best over " + get("play-length").value + " starters" + (category.value && category.value !== "__weak__" ? " of " + category.value : "") + ": " + best;
+    : "Your best over " + get("play-length").value + " starters" + label + ": " + best;
 }
 function onTheNight(q) {
   const right = q.attempts.find(a => a.outcome === "correct");
@@ -284,18 +450,24 @@ function start() {
     list = [...playableByVideo.get(chosenEp)];
   } else {
     const wanted = Number(get("play-length").value);
-    let source = playable;
-    if (category.value === "__weak__") {
-      const weakSet = new Set(weakCategories().slice(0, 3).map(w => w.c));
-      const filtered = playable.filter(s => weakSet.has(s.q.category));
-      if (filtered.length >= 5) source = filtered;
-    } else if (category.value) {
-      source = playable.filter(s => s.q.category === category.value);
-    }
+    const active = activeCategorySet();
+    const source = matchingStarters();
+    const matchBonuses = active.size > 0 && matchBonusesCheck.checked;
+    const bonusPool = matchBonuses ? matchingBonusSets(active) : [];
+    const usedBonuses = new Set();
     const seen = new Set();
     while (list.length < Math.min(wanted, source.length)) {
       const s = source[Math.floor(Math.random() * source.length)];
-      if (!seen.has(s)) { seen.add(s); list.push(s); }
+      if (seen.has(s)) continue;
+      seen.add(s);
+      let bonuses = s.bonuses;
+      if (matchBonuses && bonusPool.length && !bonuses.every(b => active.has(b.category))) {
+        const available = bonusPool.filter(bs => !usedBonuses.has(bs));
+        const from = available.length ? available : bonusPool;
+        bonuses = from[Math.floor(Math.random() * from.length)];
+      }
+      usedBonuses.add(bonuses);
+      list.push({ q: s.q, bonuses });
     }
   }
   Object.assign(game, { list, at: 0, score: 0, ghost: 0, log: [], lastGuess: null });
@@ -437,7 +609,7 @@ function finish() {
   const previous = memory.read(bestKey());
   const record = previous == null || game.score > Number(previous);
   if (record) memory.write(bestKey(), String(game.score));
-  fillCategories();
+  renderCategoryPicker();
   showBest();
   get("progress").textContent = "Full time";
   const beatGhost = game.score > game.ghost;
@@ -479,7 +651,7 @@ function finish() {
   }
   setActions(...endButtons);
 }
-function idle() {
+function idle(focusAction = true) {
   clearInterval(game.timer);
   stopSpeech();
   guessForm.hidden = true;
@@ -487,15 +659,19 @@ function idle() {
   get("setup").hidden = false;
   get("score").textContent = "0";
   get("ghost-score").textContent = "0";
+  renderCategoryPicker();
   const ep = epSelect.value ? episodes.get(epSelect.value) : null;
-  get("progress").textContent = ep ? (ep.teams || []).join(" v ") + " · " + playableByVideo.get(ep.id).length + " starters" : fmt(playable.length) + " starters to draw from";
+  const active = activeCategorySet();
+  const poolSize = ep ? playableByVideo.get(ep.id).length : matchingStarters().length;
+  get("progress").textContent = ep
+    ? (ep.teams || []).join(" v ") + " · " + poolSize + " starters"
+    : (active.size ? formatCategoryList([...active].sort((a, b) => a.localeCompare(b))) + " · " : "") + fmt(poolSize) + " starters to draw from";
   get("stage-kicker").textContent = "Fingers on buzzers";
   get("stage-intro").hidden = true; get("stage-reveal").hidden = true; get("stage-results").hidden = true;
   get("stage-question").textContent = "Ten points for a starter, five for each bonus, and five off for a wrong interruption.";
-  category.disabled = Boolean(epSelect.value);
   get("play-length").disabled = Boolean(epSelect.value);
   showBest();
-  setActions(button("Start the round", "btn primary", " ", start));
+  (focusAction ? setActions : setActionsNoFocus)(button("Start the round", "btn primary", " ", start));
 }
 guessForm.addEventListener("submit", ev => {
   ev.preventDefault();
@@ -510,11 +686,10 @@ document.addEventListener("keydown", event => {
   if (target) { event.preventDefault(); target.click(); }
 });
 get("setup").addEventListener("submit", event => event.preventDefault());
-category.addEventListener("change", showBest);
-epSelect.addEventListener("change", () => { idle(); });
+epSelect.addEventListener("change", () => { syncCategoryUrl(); idle(); });
 get("play-length").addEventListener("change", showBest);
 
 // Support ?video=<id> deep links (e.g. "Play this match" from match.html).
-const startVideo = new URLSearchParams(location.search).get("video");
+const startVideo = urlParams.get("video");
 if (startVideo && playableByVideo.has(startVideo)) epSelect.value = startVideo;
 idle();

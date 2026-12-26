@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0a1247"><title>Play a round · University Challenge</title>
   <meta name="description" content="Buzz in on real University Challenge starters as they are read out, take the bonuses, and compare your score with the teams on the night.">
-  <link rel="stylesheet" href="styles.css?v=a589586d"><script src="bank.js?v=4afe2658" defer></script><script src="play.js?v=d8032abf" defer></script>
+  <link rel="stylesheet" href="styles.css?v=a36d0cc5"><script src="bank.js?v=4afe2658" defer></script><script src="play.js?v=aa456add" defer></script>
 <script src="/assets/analytics.js" defer></script>
 </head>
 <body>
@@ -17,8 +17,22 @@
     <div class="heading"><h1>Your starter for ten</h1><p id="play-best" role="status"></p></div>
     <p class="play-intro">Each starter is read out a word at a time, as it was on air. <strong>Buzz as soon as you know it.</strong> Get it right for 10 points and the bonuses that followed in the broadcast, worth 5 each. Buzz early and get it wrong, and you lose 5. You mark your own answers.</p>
     <form class="setup" id="setup">
+      <fieldset class="category-picker" id="category-picker">
+        <div class="cat-picker-head">
+          <legend>Categories</legend>
+          <span class="cat-summary" id="cat-summary" role="status"></span>
+          <div class="cat-quick">
+            <button type="button" class="cat-action" id="cat-all">All subjects</button>
+            <button type="button" class="cat-action" id="cat-weak" hidden>My weakest</button>
+          </div>
+        </div>
+        <div class="cat-chips" id="play-categories" role="group" aria-label="Choose question categories"></div>
+        <div class="cat-picker-foot">
+          <label class="cat-toggle" id="cat-bonus-wrap"><input type="checkbox" id="play-match-bonuses" checked><span>Keep bonuses in selected categories</span></label>
+          <span class="cat-note" id="cat-note" hidden></span>
+        </div>
+      </fieldset>
       <label><span>Name on your nameplate</span><input id="play-name" maxlength="14" autocomplete="off" placeholder="Surname"></label>
-      <label><span>Subject</span><select id="play-category"><option value="">All subjects</option></select></label>
       <label><span>Episode (optional)</span><select id="play-episode"><option value="">Random mix</option></select></label>
       <label><span>Starters</span><select id="play-length"><option value="5">5 starters</option><option value="10" selected>10 starters</option><option value="20">20 starters</option></select></label>
       <label><span>Reading speed</span><select id="play-speed"><option value="330">Unhurried</option><option value="240" selected>As broadcast</option><option value="150">Brisk</option></select></label>
